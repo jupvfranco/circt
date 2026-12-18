@@ -242,6 +242,10 @@ struct Context {
   Type convertType(const slang::ast::Type &type, LocationAttr loc = {});
   Type convertType(const slang::ast::DeclaredType &type);
 
+  /// Convert Slang AST attributes on `symbol` into `sv::SVAttributeAttr`s.
+  SmallVector<sv::SVAttributeAttr>
+  collectAttributes(const slang::ast::Symbol &symbol);
+
   /// Convert Slang AST attributes on `symbol` into `sv::SVAttributeAttr`s and
   /// attach them to `op`.
   void convertAttributes(const slang::ast::Symbol &symbol, Operation *op);

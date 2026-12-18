@@ -1432,8 +1432,8 @@ LogicalResult Context::convertCompilation() {
   return success();
 }
 
-void Context::convertAttributes(const slang::ast::Symbol &symbol,
-                                Operation *op) {
+SmallVector<sv::SVAttributeAttr>
+Context::collectAttributes(const slang::ast::Symbol &symbol) {
   SmallVector<sv::SVAttributeAttr> svAttrs;
   for (const slang::ast::AttributeSymbol *attr :
        compilation.getAttributes(symbol)) {
@@ -1456,6 +1456,12 @@ void Context::convertAttributes(const slang::ast::Symbol &symbol,
         getContext(), builder.getStringAttr(attr->name), exprAttr,
         /*emitAsComment=*/false));
   }
+  return svAttrs;
+}
+
+void Context::convertAttributes(const slang::ast::Symbol &symbol,
+                                Operation *op) {
+  SmallVector<sv::SVAttributeAttr> svAttrs = collectAttributes(symbol);
   if (!svAttrs.empty())
     sv::setSVAttributes(op, svAttrs);
 }
@@ -1507,6 +1513,9 @@ Context::convertModuleHeader(const slang::ast::InstanceBodySymbol *module) {
   // Handle the port list.
   auto block = std::make_unique<Block>();
   SmallVector<hw::ModulePort> modulePorts;
+  SmallVector<Attribute> perPortAttrs;
+  bool hasAnyPortAttr = false;
+  auto emptyPortDict = builder.getDictionaryAttr({});
 
   // It's used to tag where a hierarchical name is on the port list.
   unsigned int outputIdx = 0, inputIdx = 0;
@@ -1531,6 +1540,18 @@ Context::convertModuleHeader(const slang::ast::InstanceBodySymbol *module) {
         modulePorts.push_back({portName, type, hw::ModulePort::Input});
         arg = block->addArgument(type, portLoc);
         portInputIdx = inputIdx++;
+      }
+      SmallVector<sv::SVAttributeAttr> svAttrs = collectAttributes(port);
+      if (svAttrs.empty() && port.internalSymbol)
+        svAttrs = collectAttributes(*port.internalSymbol);
+      if (!svAttrs.empty()) {
+        SmallVector<Attribute> attrElems(svAttrs.begin(), svAttrs.end());
+        perPortAttrs.push_back(builder.getDictionaryAttr(
+            builder.getNamedAttr(sv::SVAttributeAttr::getSVAttributesAttrName(),
+                                 builder.getArrayAttr(attrElems))));
+        hasAnyPortAttr = true;
+      } else {
+        perPortAttrs.push_back(emptyPortDict);
       }
       lowering.ports.push_back(
           {port, portLoc, arg, portOutputIdx, portInputIdx});
@@ -1566,6 +1587,7 @@ Context::convertModuleHeader(const slang::ast::InstanceBodySymbol *module) {
           if (mpp->direction == ArgumentDirection::Out) {
             dir = hw::ModulePort::Output;
             modulePorts.push_back({name, type, dir});
+            perPortAttrs.push_back(emptyPortDict);
             ifaceOutputIdx = outputIdx++;
           } else {
             dir = hw::ModulePort::Input;
@@ -1573,6 +1595,7 @@ Context::convertModuleHeader(const slang::ast::InstanceBodySymbol *module) {
               type = getStorageType(mpp->internalSymbol,
                                     cast<moore::UnpackedType>(type));
             modulePorts.push_back({name, type, dir});
+            perPortAttrs.push_back(emptyPortDict);
             arg = block->addArgument(type, portLoc);
             ifaceInputIdx = inputIdx++;
           }
@@ -1610,6 +1633,7 @@ Context::convertModuleHeader(const slang::ast::InstanceBodySymbol *module) {
           auto storageType =
               getStorageType(bodySym, cast<moore::UnpackedType>(type));
           modulePorts.push_back({name, storageType, hw::ModulePort::Input});
+          perPortAttrs.push_back(emptyPortDict);
           auto arg = block->addArgument(storageType, portLoc);
           lowering.ifacePorts.push_back({name, hw::ModulePort::Input,
                                          storageType, portLoc, arg, &ifacePort,
@@ -1655,15 +1679,19 @@ Context::convertModuleHeader(const slang::ast::InstanceBodySymbol *module) {
       if (hierPath.direction == ArgumentDirection::Out) {
         hierPath.idx = outputIdx++;
         modulePorts.push_back({hierName, hierType, hw::ModulePort::Output});
+        perPortAttrs.push_back(emptyPortDict);
       } else {
         hierPath.idx = inputIdx++;
         modulePorts.push_back({hierName, hierType, hw::ModulePort::Input});
+        perPortAttrs.push_back(emptyPortDict);
         auto hierLoc =
             convertLocation(hierPath.valueSyms.front().first->location);
         block->addArgument(hierType, hierLoc);
       }
     }
   }
+  assert(perPortAttrs.size() == modulePorts.size() &&
+         "perPortAttrs must match modulePorts length");
   auto moduleType = hw::ModuleType::get(getContext(), modulePorts);
 
   // Pick an insertion point for this module according to the source file
@@ -1678,6 +1706,8 @@ Context::convertModuleHeader(const slang::ast::InstanceBodySymbol *module) {
   // Create an empty module that corresponds to this module.
   auto moduleOp =
       moore::SVModuleOp::create(builder, loc, module->name, moduleType);
+  if (hasAnyPortAttr)
+    moduleOp.setPerPortAttrsAttr(builder.getArrayAttr(perPortAttrs));
   convertAttributes(module->getDefinition(), moduleOp);
   orderedRootOps.insert(it, {key, moduleOp});
   moduleOp.getBodyRegion().push_back(block.release());

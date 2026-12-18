@@ -307,3 +307,16 @@ moore.struct_extract_ref %0, "a" : net<struct<{a: i32}>> -> ref<i32>
 %0 = unrealized_conversion_cast to !moore.net<union<{a: i32}>>
 // expected-error @below {{failed to verify that all of {input, result} have same wrapper kind (ref or net)}}
 moore.union_extract_ref %0, "a" : net<union<{a: i32}>> -> ref<i32>
+
+// -----
+
+// expected-error @below {{explicit 'per_port_attrs' attribute is not allowed}}
+moore.module @BadExplicitPortAttrs(in %a : !moore.l1, in %b : !moore.l1) attributes {per_port_attrs = [{}]} {}
+
+// -----
+
+// expected-error @below {{'moore.module' op has 1 per-port attribute entries, but has 2 ports}}
+"moore.module"() ({
+^bb0(%a: !moore.l1, %b: !moore.l1):
+  "moore.output"() : () -> ()
+}) {module_type = !hw.modty<input a : !moore.l1, input b : !moore.l1>, per_port_attrs = [{}], sym_name = "BadPortAttrCount"} : () -> ()

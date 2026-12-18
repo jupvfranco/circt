@@ -30,12 +30,15 @@
 #include "mlir/Dialect/Math/IR/Math.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/Dialect/UB/IR/UBOps.h"
+#include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/BuiltinDialect.h"
 #include "mlir/IR/Iterators.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "mlir/Pass/Pass.h"
+#include "mlir/Support/LLVM.h"
 #include "mlir/Transforms/DialectConversion.h"
 #include "mlir/Transforms/RegionUtils.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/TypeSwitch.h"
 #include "llvm/IR/DerivedTypes.h"
 
@@ -363,16 +366,20 @@ getModulePortInfo(const TypeConverter &typeConverter, SVModuleOp op) {
   SmallVector<hw::PortInfo> ports;
   ports.reserve(moduleTy.getNumPorts());
 
-  for (auto port : moduleTy.getPorts()) {
+  auto perPortAttrs = op.getAllPortAttrs();
+  for (auto [idx, port] : llvm::enumerate(moduleTy.getPorts())) {
     Type portTy = typeConverter.convertType(port.type);
     if (!portTy) {
       return op.emitOpError("port '")
              << port.name << "' has unsupported type " << port.type
              << " that cannot be converted to hardware type";
     }
+    DictionaryAttr portAttrs;
+    if (idx < perPortAttrs.size())
+      portAttrs = dyn_cast<DictionaryAttr>(perPortAttrs[idx]);
     if (port.dir == hw::ModulePort::Direction::Output) {
-      ports.push_back(
-          hw::PortInfo({{port.name, portTy, port.dir}, resultNum++, {}}));
+      ports.push_back(hw::PortInfo(
+          {{port.name, portTy, port.dir}, resultNum++, portAttrs}));
     } else {
       // FIXME: Once we support net<...>, ref<...> type to represent type of
       // special port like inout or ref port which is not a input or output
@@ -380,7 +387,7 @@ getModulePortInfo(const TypeConverter &typeConverter, SVModuleOp op) {
       // port or do specified operation to it. Now inout and ref port is treated
       // as input port.
       ports.push_back(
-          hw::PortInfo({{port.name, portTy, port.dir}, inputNum++, {}}));
+          hw::PortInfo({{port.name, portTy, port.dir}, inputNum++, portAttrs}));
     }
   }
   return hw::ModulePortInfo(ports);

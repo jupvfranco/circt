@@ -5524,3 +5524,24 @@ module ModuleWithAttrs();
   (* keep_hierarchy *)
   Dummy arr [1:0] ();
 endmodule
+
+// CHECK-LABEL: moore.module @ModuleWithPortAttrs(
+// CHECK-SAME:    in %strap : !moore.l4 {sv.attributes = [#sv.attribute<"timing_exception" = "\22false_path\22">]},
+// CHECK-SAME:    in %plain : !moore.l1,
+// CHECK-SAME:    out cfg_out : !moore.l1 {sv.attributes = [#sv.attribute<"timing_exception" = "\22multicycle_path\22">, #sv.attribute<"timing_multicycle" = "4">]})
+module ModuleWithPortAttrs(
+  (* timing_exception = "false_path" *) input logic [3:0] strap,
+  input logic plain,
+  (* timing_exception = "multicycle_path", timing_multicycle = 4 *) output logic cfg_out
+);
+  assign cfg_out = plain ^ strap[0];
+endmodule
+
+// CHECK-LABEL: moore.module @ModuleWithNonAnsiPortAttrs(
+// CHECK-SAME:    in %strap : !moore.l1 {sv.attributes = [#sv.attribute<"timing_exception" = "\22false_path\22">]},
+// CHECK-SAME:    out y : !moore.l1)
+module ModuleWithNonAnsiPortAttrs(strap, y);
+  (* timing_exception = "false_path" *) input logic strap;
+  output logic y;
+  assign y = strap;
+endmodule

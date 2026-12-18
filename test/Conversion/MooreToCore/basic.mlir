@@ -2661,3 +2661,14 @@ moore.module @TypedInstanceWithAttrs(in %a : !moore.l1, out y : !moore.l1) {
   %y = moore.instance "u0" @TypedChild(in: %a: !moore.l1) -> (out: !moore.l1) {sv.attributes = [#sv.attribute<"keep_hierarchy">]}
   moore.output %y : !moore.l1
 }
+
+// CHECK-LABEL: hw.module @ModuleWithPortAttrs(
+// CHECK-SAME:    in %strap : i4 {sv.attributes = [#sv.attribute<"timing_exception" = "\22false_path\22">]},
+// CHECK-SAME:    in %plain : i1,
+// CHECK-SAME:    out cfg_out : i1 {sv.attributes = [#sv.attribute<"timing_exception" = "\22multicycle_path\22">, #sv.attribute<"timing_multicycle" = "4">]})
+moore.module @ModuleWithPortAttrs(
+    in %strap : !moore.l4 {sv.attributes = [#sv.attribute<"timing_exception" = "\22false_path\22">]},
+    in %plain : !moore.l1,
+    out cfg_out : !moore.l1 {sv.attributes = [#sv.attribute<"timing_exception" = "\22multicycle_path\22">, #sv.attribute<"timing_multicycle" = "4">]}) {
+  moore.output %plain : !moore.l1
+}

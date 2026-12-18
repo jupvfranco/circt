@@ -77,10 +77,12 @@ def SVModuleOp : MooreOp<"module", [
   let arguments = (ins
     SymbolNameAttr:$sym_name,
     TypeAttrOf<ModuleType>:$module_type,
-    OptionalAttr<StrAttr>:$sym_visibility
+    OptionalAttr<StrAttr>:$sym_visibility,
+    OptionalAttr<DictArrayAttr>:$per_port_attrs
   );
   let regions = (region SizedRegion<1>:$bodyRegion);
   let hasCustomAssemblyFormat = 1;
+  let hasVerifier = 1;
 
   let builders = [OpBuilder<
     (ins "StringRef":$name, "hw::ModuleType":$type)>];
@@ -89,6 +91,12 @@ def SVModuleOp : MooreOp<"module", [
     OutputOp getOutputOp();
     /// Return the list of values assigned to output ports.
     OperandRange getOutputs();
+    /// Return the per-port attributes array, or an empty ArrayRef if absent.
+    ArrayRef<Attribute> getAllPortAttrs() {
+      if (auto attrs = getPerPortAttrsAttr())
+        return attrs.getValue();
+      return {};
+    }
     /// Implement RegionKindInterface.
     static RegionKind getRegionKind(unsigned index) { 
       return RegionKind::Graph;

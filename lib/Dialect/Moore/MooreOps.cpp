@@ -15,11 +15,16 @@
 #include "circt/Dialect/HW/ModuleImplementation.h"
 #include "circt/Dialect/Moore/MooreAttributes.h"
 #include "circt/Support/CustomDirectiveImpl.h"
+#include "circt/Support/LLVM.h"
 #include "mlir/IR/Builders.h"
+#include "mlir/IR/BuiltinAttributes.h"
+#include "mlir/IR/OpImplementation.h"
 #include "mlir/Interfaces/FunctionImplementation.h"
 #include "llvm/ADT/APSInt.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/TypeSwitch.h"
+#include <cstddef>
 #include <mlir/Dialect/Func/IR/FuncOps.h>
 
 using namespace circt;
@@ -48,8 +53,8 @@ void SVModuleOp::print(OpAsmPrinter &p) {
     p << visibility.getValue() << ' ';
 
   p.printSymbolName(SymbolTable::getSymbolName(*this).getValue());
-  hw::module_like_impl::printModuleSignatureNew(p, getBodyRegion(),
-                                                getModuleType(), {}, {});
+  hw::module_like_impl::printModuleSignatureNew(
+      p, getBodyRegion(), getModuleType(), getAllPortAttrs(), {});
   p.printOptionalAttrDictWithKeyword(getOperation()->getAttrs(),
                                      getAttributeNames());
   p << " ";
@@ -75,9 +80,30 @@ ParseResult SVModuleOp::parse(OpAsmParser &parser, OperationState &result) {
     return failure();
   result.addAttribute(getModuleTypeAttrName(result.name), modType);
 
+  auto &builder = parser.getBuilder();
+  SmallVector<Attribute> portAttrs;
+  portAttrs.reserve(ports.size());
+  for (auto &port : ports)
+    portAttrs.push_back(port.attrs ? port.attrs
+                                   : builder.getDictionaryAttr({}));
+  auto nonEmptyAttrsFn = [](Attribute attr) {
+    return attr && !cast<DictionaryAttr>(attr).empty();
+  };
+  auto perPortAttrsName = getPerPortAttrsAttrName(result.name);
+  bool hasPortAttrs = llvm::any_of(portAttrs, nonEmptyAttrsFn);
+  if (hasPortAttrs)
+    result.addAttribute(perPortAttrsName, builder.getArrayAttr(portAttrs));
+
   // Parse the attributes.
+  auto attrLoc = parser.getCurrentLocation();
   if (failed(parser.parseOptionalAttrDictWithKeyword(result.attributes)))
     return failure();
+  if (!hasPortAttrs && result.attributes.get(perPortAttrsName))
+    return parser.emitError(
+        attrLoc,
+        "explicit 'per_port_attrs' attribute is not allowed in "
+        "'moore.module' attribute dictionary; attach attributes to ports "
+        "directly");
 
   // Add the entry block arguments.
   SmallVector<OpAsmParser::Argument, 4> entryArgs;
@@ -108,6 +134,17 @@ OutputOp SVModuleOp::getOutputOp() {
 }
 
 OperandRange SVModuleOp::getOutputs() { return getOutputOp().getOperands(); }
+
+LogicalResult SVModuleOp::verify() {
+  if (auto portAttrs = getPerPortAttrsAttr()) {
+    size_t numPorts = getModuleType().getNumPorts();
+    if (!portAttrs.empty() && portAttrs.size() != numPorts)
+      return emitOpError("has ")
+             << portAttrs.size() << " per-port attribute entries, but has "
+             << numPorts << " ports";
+  }
+  return success();
+}
 
 //===----------------------------------------------------------------------===//
 // OutputOp
